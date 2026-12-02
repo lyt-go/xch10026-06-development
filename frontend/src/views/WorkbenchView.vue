@@ -76,6 +76,39 @@
       </div>
     </div>
 
+    <!-- 层界版本看板 (stratum_layer 专属) -->
+    <div v-if="meta.key === 'stratum_layer'" class="dashboard-section">
+      <h3>核准层界版本</h3>
+      <div class="version-board">
+        <div v-for="row in rows" :key="String(row.id)" class="version-row">
+          <strong>{{ row['所属钻孔'] }} / {{ row['层序编号'] }}</strong>
+          <span class="muted">当前层底 {{ row['层底深度'] }}m · 核准 v{{ row['当前核准版本号'] ?? 1 }}</span>
+          <span v-for="v in row['层界版本'] ?? []" :key="v['版本号']"
+                :class="['version-tag', v['核准状态'] === '复核中' ? 'review' : 'approved']">
+            v{{ v['版本号'] }} {{ v['层底深度'] }}m（{{ v['核准状态'] }}）
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 送检层位回执看板 (layer_receipt 专属) -->
+    <div v-if="meta.key === 'layer_receipt'" class="dashboard-section">
+      <h3>送检层位核对看板</h3>
+      <div class="receipt-board">
+        <div v-for="row in rows" :key="String(row.id)" :class="['receipt-card', row.status]">
+          <div class="receipt-head">
+            <strong>{{ row['送检号'] }} · {{ row['样品编号'] }}</strong>
+            <span :class="['receipt-badge', row.status]">{{ row.status }}</span>
+          </div>
+          <div class="receipt-body">
+            <span>{{ row['取样钻孔'] }} / {{ row['取样深度'] }}m → {{ row['层序编号'] }}（{{ row['层位名称'] }}）</span>
+            <span class="muted">分层 {{ row['分层范围'] }} · 依据 {{ row['层界版本'] }} · 核准界 {{ row['核准层界'] }}m</span>
+            <span v-if="row['冲突区间']" class="conflict">须核对：{{ row['冲突区间'] }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 跨模块链路摘要面板 -->
     <div v-if="crossSummary" class="dashboard-section cross-chain-panel">
       <h3>跨模块链路摘要</h3>
@@ -149,6 +182,38 @@
             <span>{{ selectedRow[field] || '—' }}</span>
           </div>
         </div>
+
+        <!-- 地层记录：核准层界版本沿革 -->
+        <div v-if="meta.key === 'stratum_layer' && selectedRow['层界版本']" class="detail-extra">
+          <h4>核准层界版本</h4>
+          <div v-for="v in selectedRow['层界版本']" :key="v['版本号']" class="version-line">
+            <span :class="['version-tag', v['核准状态'] === '复核中' ? 'review' : 'approved']">
+              v{{ v['版本号'] }} · {{ v['层底深度'] }}m · {{ v['核准状态'] }}
+            </span>
+            <span class="muted">{{ v['分层范围'] }} · {{ v['更正原因'] }}</span>
+          </div>
+        </div>
+
+        <!-- 层位回执：冲突区间与关联试验 -->
+        <div v-if="meta.key === 'layer_receipt'" class="detail-extra">
+          <h4>层位依据</h4>
+          <p v-if="selectedRow['冲突区间']" class="conflict">须核对区间：{{ selectedRow['冲突区间'] }}</p>
+          <p class="muted">深度核对一致：{{ selectedRow['深度核对一致'] ? '是' : '否' }} ·
+            关联试验：{{ asArray(selectedRow['关联试验编号']).join('、') || '—' }}</p>
+        </div>
+
+        <!-- 室内试验：层位状态与原始读数 -->
+        <div v-if="meta.key === 'lab_test'" class="detail-extra">
+          <h4>层位与原始读数</h4>
+          <p class="muted">层位状态：{{ selectedRow['层位状态'] ?? '—' }} ·
+            关联层位：{{ selectedRow['关联层序编号'] ?? '—' }}（{{ selectedRow['关联层界版本'] ?? '—' }}）</p>
+          <p v-if="selectedRow['待核原因']" class="context-warn">待核原因：{{ selectedRow['待核原因'] }}</p>
+          <ul v-if="asArray(selectedRow['原始读数记录']).length" class="reading-list">
+            <li v-for="(r, i) in asArray(selectedRow['原始读数记录'])" :key="i">
+              {{ r['读数'] }} <span class="muted">[{{ r['读数性质'] }} · {{ r['层位状态'] }}]</span>
+            </li>
+          </ul>
+        </div>
         <div v-if="rowCrossChain" class="detail-chain">
           <h4>数据链路追溯</h4>
           <div class="chain-path">
@@ -178,6 +243,45 @@
       </form>
     </div>
 
+    <!-- 带参动作弹窗：层界更正 / 开始试验 等 -->
+    <div v-if="actionDialog" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="submitAction(actionDialog.row, actionDialog.action, actionDialog.values)">
+        <h3>{{ actionDialog.action }} — {{ actionDialog.row[meta.fields[0]] }}</h3>
+
+        <div v-if="meta.key === 'lab_test' && layerContext" class="context-panel">
+          <p v-if="layerContext.under_review" class="context-warn">
+            本孔层界复核中，须核对区间：{{ layerContext.review_interval?.['须核对区间'] ?? '待定位' }}
+          </p>
+          <p v-if="layerContext.receipt" class="muted">
+            当前回执：{{ layerContext.receipt['送检号'] }} / {{ layerContext.receipt['层序编号'] }}
+            （{{ layerContext.receipt_status }}）
+          </p>
+          <p v-else class="muted">该样品暂无送检层位回执，默认保持封样等待。</p>
+        </div>
+
+        <label v-for="f in actionDialog.fields" :key="f.field" class="create-field">
+          <span>{{ f.label }}<em v-if="f.required"> *</em></span>
+          <select v-if="f.options" v-model="actionDialog.values[f.field]"
+                  :data-testid="`action-${f.field}`" :required="f.required">
+            <option value="" disabled>请选择</option>
+            <option v-for="opt in f.options" :key="opt" :value="opt">{{ opt }}</option>
+          </select>
+          <input v-else v-model="actionDialog.values[f.field]"
+                 :data-testid="`action-${f.field}`" :required="f.required" />
+        </label>
+
+        <p v-if="meta.key === 'lab_test'" class="form-hint">
+          先开机存读数：保存原始读数并独立标记「层位待确认」，不形成正式分层结果；
+          保持封样等待：保留同一委托与待核原因，等第一层回执确认后再开。
+        </p>
+
+        <div class="page-actions">
+          <button class="btn" type="button" @click="cancelActionDialog">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit">确认执行</button>
+        </div>
+      </form>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -196,11 +300,17 @@ const {
   meta, rows, total, errorMessage, filters, filterFields,
   showCreate, creating, createValues, showCrossFeatures,
   crossSummary, selectedRow, rowCrossChain,
+  actionDialog, layerContext,
   stats, statusSummary, boreholeProgress, stratumVisualData,
   testLinkageData, statusBadge,
   resetFilters, exportRows, openCreate, submitCreate,
-  runAction, loadCrossSummary, rowClick,
+  runAction, submitAction, cancelActionDialog,
+  loadCrossSummary, rowClick, reload,
 } = useWorkbench(moduleKeyRef)
+
+function asArray(value: unknown): any[] {
+  return Array.isArray(value) ? value : []
+}
 </script>
 
 <style scoped>
@@ -260,4 +370,27 @@ const {
 .badge-active { color: #1e40af; font-weight: 600; }
 .badge-progress { color: #047857; font-weight: 600; }
 .badge-done { color: #6b7280; }
+
+/* 层界版本与回执看板 */
+.version-board, .receipt-board { display: flex; flex-direction: column; gap: 8px; }
+.version-row, .receipt-card { padding: 8px 12px; background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.version-tag { padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+.version-tag.approved { background: #dcfce7; color: #166534; }
+.version-tag.review { background: #fef3c7; color: #92400e; }
+.receipt-card.层位冲突 { border-color: #fca5a5; background: #fef2f2; }
+.receipt-card.已失效 { opacity: 0.6; }
+.receipt-head { display: flex; align-items: center; gap: 8px; min-width: 220px; }
+.receipt-badge { padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; background: #e0e7ff; color: #3730a3; }
+.receipt-badge.层位冲突 { background: #fee2e2; color: #991b1b; }
+.receipt-badge.已确认 { background: #dcfce7; color: #166534; }
+.receipt-badge.已失效 { background: #f3f4f6; color: #6b7280; }
+.receipt-body { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #4b5563; }
+.muted { color: #9ca3af; font-size: 12px; }
+.conflict, .context-warn { color: #b91c1c; font-weight: 600; font-size: 12px; }
+.context-panel { padding: 10px 12px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; margin-bottom: 10px; }
+.form-hint { font-size: 11px; color: #92400e; background: #fffbeb; padding: 8px; border-radius: 6px; }
+.detail-extra { margin: 10px 0; padding: 10px; background: #f8fafc; border-radius: 6px; }
+.version-line { display: flex; gap: 8px; align-items: center; padding: 3px 0; flex-wrap: wrap; }
+.reading-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #1f2937; }
+.create-field em { color: #dc2626; font-style: normal; }
 </style>

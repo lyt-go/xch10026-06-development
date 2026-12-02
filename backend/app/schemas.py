@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 动作附带的业务参数，如层界更正的新深度、试验开机方式、原始读数等
+    values: dict[str, Any] = Field(default_factory=dict)

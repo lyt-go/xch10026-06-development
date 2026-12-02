@@ -8,8 +8,9 @@ import {
   runAction as applyAction,
   fetchCrossSummary,
   fetchCrossChain,
+  fetchSampleLayerContext,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { ActionFormField, EntryRow } from '@/data/types'
 
 export function useWorkbench(moduleKey: Ref<string>) {
   const meta = moduleMeta(moduleKey.value)
@@ -32,6 +33,15 @@ export function useWorkbench(moduleKey: Ref<string>) {
   const crossSummary = ref<any>(null)
   const selectedRow = ref<EntryRow | null>(null)
   const rowCrossChain = ref<any>(null)
+
+  // 带参动作弹窗（层界更正、开始试验等需要补录业务参数）
+  const actionDialog = ref<{
+    action: string
+    row: EntryRow
+    fields: ActionFormField[]
+    values: Record<string, string>
+  } | null>(null)
+  const layerContext = ref<any>(null)
 
   const stats = computed(() => [
     { label: meta.metrics[0], value: total.value },
@@ -147,13 +157,46 @@ export function useWorkbench(moduleKey: Ref<string>) {
 
   async function runAction(action: string, row: EntryRow) {
     errorMessage.value = ''
+    const formFields = meta.actionForm?.[action]
+    if (formFields && formFields.length) {
+      // 需要补录参数的动作：打开弹窗，提交时再发请求
+      actionDialog.value = {
+        action,
+        row,
+        fields: formFields,
+        values: Object.fromEntries(formFields.map((f) => [f.field, ''])),
+      }
+      if (meta.key === 'lab_test' && action === '开始试验') {
+        try {
+          layerContext.value = await fetchSampleLayerContext(String(row['样品编号']))
+        } catch {
+          layerContext.value = null
+        }
+      }
+      return
+    }
+    await submitAction(row, action, {})
+  }
+
+  async function submitAction(
+    row: EntryRow,
+    action: string,
+    values: Record<string, string>,
+  ) {
     try {
-      const result = await applyAction(meta.key, Number(row.id), action)
+      const result = await applyAction(meta.key, Number(row.id), action, values)
       if (!result.ok) throw new Error(result.message)
+      actionDialog.value = null
+      layerContext.value = null
       await reload()
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '操作失败'
     }
+  }
+
+  function cancelActionDialog() {
+    actionDialog.value = null
+    layerContext.value = null
   }
 
   async function loadCrossSummary() {
@@ -213,6 +256,8 @@ export function useWorkbench(moduleKey: Ref<string>) {
     crossSummary,
     selectedRow,
     rowCrossChain,
+    actionDialog,
+    layerContext,
     stats,
     statusSummary,
     boreholeProgress,
@@ -224,6 +269,8 @@ export function useWorkbench(moduleKey: Ref<string>) {
     openCreate,
     submitCreate,
     runAction,
+    submitAction,
+    cancelActionDialog,
     loadCrossSummary,
     rowClick,
     reload,

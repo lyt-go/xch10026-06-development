@@ -38,10 +38,11 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, string | number> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
   return await response.json()
 }
@@ -105,5 +106,31 @@ export async function fetchEquipmentReadiness(): Promise<any> {
 export async function fetchQualityAudit(): Promise<any> {
   const response = await request('/api/quality/audit')
   if (!response.ok) throw new Error('质量审计失败')
+  return await response.json()
+}
+
+// ---- 送检层位 / 试验层位 API ----
+
+export async function fetchConsignmentDetail(consignmentNo: string): Promise<any> {
+  const response = await request(`/api/layer/consignment/${encodeURIComponent(consignmentNo)}`)
+  if (!response.ok) throw new Error('送检详情读取失败')
+  return await response.json()
+}
+
+export async function fetchReceiptHistory(receiptId: number): Promise<any> {
+  const response = await request(`/api/layer/receipt/${receiptId}/history`)
+  if (!response.ok) throw new Error('历史送检凭据读取失败')
+  return await response.json()
+}
+
+export async function fetchLabTestDetail(testId: number): Promise<any> {
+  const response = await request(`/api/lab/test/${testId}/detail`)
+  if (!response.ok) throw new Error('试验详情读取失败')
+  return await response.json()
+}
+
+export async function fetchSampleLayerContext(sampleId: string): Promise<any> {
+  const response = await request(`/api/layer/sample/${encodeURIComponent(sampleId)}/context`)
+  if (!response.ok) throw new Error('层位上下文读取失败')
   return await response.json()
 }

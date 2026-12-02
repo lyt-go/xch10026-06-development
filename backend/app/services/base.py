@@ -142,6 +142,8 @@ class BaseModuleService:
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
+    # 动作允许携带并合并进记录的业务参数（如层界更正的新深度、试验原始读数）
+    ACTION_MERGE_FIELDS: dict[str, list[str]] = {}
 
     # ------------ 基础 CRUD ------------
 
@@ -204,17 +206,24 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            return self._run_action(entry_id, action, values or {})
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(self, entry_id: int, action: str, values: dict[str, Any] | None = None):
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
         target = self.ACTION_RULES.get(action)
         if target is None:
             return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
+
+        # 合并动作携带的业务参数（白名单字段，避免污染记录）
+        for field in self.ACTION_MERGE_FIELDS.get(action, []):
+            if values and values.get(field) not in (None, ""):
+                entry[field] = values[field]
 
         # 跨模块操作前约束检查
         constraint_err = self._check_cross_constraint(entry, action, target)

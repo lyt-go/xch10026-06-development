@@ -5,7 +5,15 @@ export type EntryRow = {
   status: string
   pending: boolean
   abnormal: boolean
-  [field: string]: string | number | boolean
+  // 业务字段为标量；层界版本、原始读数记录等为嵌套对象/数组
+  [field: string]: string | number | boolean | any[] | Record<string, any> | null
+}
+
+export type ActionFormField = {
+  field: string
+  label: string
+  required: boolean
+  options?: string[]
 }
 
 export type ModuleMeta = {
@@ -18,6 +26,7 @@ export type ModuleMeta = {
   actions: string[]
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
+  actionForm?: Record<string, ActionFormField[]>
   metrics: string[]
 }
 
